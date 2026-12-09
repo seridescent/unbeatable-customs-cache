@@ -1,0 +1,30 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    References come from your UNBEATABLE install (with BepInEx 5 installed into it).
+    Set GamePath if the game isn't in the default Steam folder, or point
+    UnbeatableManaged / BepInExCore at copies of those folders. Each can also be an
+    environment variable or -p:Name=value.
+  -->
+  <PropertyGroup>
+    <TargetFramework>netstandard2.1</TargetFramework>
+    <AssemblyName>CustomsCache</AssemblyName>
+    <RootNamespace>CustomsCache</RootNamespace>
+    <Version>0.1.0</Version>
+    <LangVersion>latest</LangVersion>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+    <DebugType>none</DebugType>
+    <GenerateDependencyFile>false</GenerateDependencyFile>
+    <GamePath Condition="'$(GamePath)' == ''">C:\Program Files (x86)\Steam\steamapps\common\UNBEATABLE</GamePath>
+    <UnbeatableManaged Condition="'$(UnbeatableManaged)' == ''">$(GamePath)\UNBEATABLE_Data\Managed</UnbeatableManaged>
+    <BepInExCore Condition="'$(BepInExCore)' == ''">$(GamePath)\BepInEx\core</BepInExCore>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Reference Include="BepInEx" HintPath="$(BepInExCore)/BepInEx.dll" Private="false" />
+    <Reference Include="0Harmony" HintPath="$(BepInExCore)/0Harmony.dll" Private="false" />
+    <Reference Include="Assembly-CSharp" HintPath="$(UnbeatableManaged)/Assembly-CSharp.dll" Private="false" />
+    <Reference Include="UnityEngine" HintPath="$(UnbeatableManaged)/UnityEngine.dll" Private="false" />
+    <Reference Include="UnityEngine.CoreModule" HintPath="$(UnbeatableManaged)/UnityEngine.CoreModule.dll" Private="false" />
+    <Reference Include="UnityEngine.ImageConversionModule" HintPath="$(UnbeatableManaged)/UnityEngine.ImageConversionModule.dll" Private="false" />
+  </ItemGroup>
+</Project>
