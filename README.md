@@ -65,7 +65,9 @@ does nothing without it.
   `BepInEx/cache/CustomsCache`. That uses less memory and makes the first
   song list visit faster from the second session on, at some loss of
   sharpness where a cover is drawn bigger than the size you pick. Restart the
-  game after changing it.
+  game after changing it. At 1440p the cover is drawn at most about 675 screen
+  pixels across (song select; 626 on the score screen), so `768` loses
+  nothing visible; scale that with your window height.
 
 ## Build
 
