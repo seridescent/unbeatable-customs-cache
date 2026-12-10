@@ -55,6 +55,18 @@ Measured on one machine with 165 custom songs (RTX 3070 laptop, UNBEATABLE 2.6.1
 Custom songs only load when the game starts with `-customsongs`; this plugin
 does nothing without it.
 
+## Settings
+
+`BepInEx/config/seridescent.unbeatable.customscache.cfg`, created on first run:
+
+- `[Covers] CoverSize` (default `0`): 0 loads covers exactly as the game does.
+  A number above 0 shrinks covers whose longest side is bigger than that many
+  pixels, without mipmaps or a CPU-side copy, and keeps the small PNGs in
+  `BepInEx/cache/CustomsCache`. That uses less memory and makes the first
+  song list visit faster from the second session on, at some loss of
+  sharpness where a cover is drawn bigger than the size you pick. Restart the
+  game after changing it.
+
 ## Build
 
 Needs the .NET SDK (6 or later) and a copy of the game with BepInEx installed:

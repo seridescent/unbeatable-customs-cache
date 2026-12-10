@@ -6,6 +6,7 @@ using System.Linq;
 using System.Text;
 using Arcade.UI.SongSelect;
 using BepInEx;
+using BepInEx.Configuration;
 using BepInEx.Logging;
 using HarmonyLib;
 using Rhythm;
@@ -22,7 +23,8 @@ namespace CustomsCache;
 /// - Custom songs are cached per CustomSongs folder and rebuilt only when the
 ///   folder's files change (name, size or write time of any top-level file), so
 ///   charts installed, replaced or deleted while the game runs still show up.
-/// - Covers are loaded exactly as the game loads them, once, and kept.
+/// - Covers are loaded exactly as the game loads them, once, and kept. Optionally
+///   (CoverSize) they're shrunk and cached on disk instead.
 /// - Chart headers are parsed once per distinct file content.
 /// - High scores are indexed once per rebuild instead of scanned once per chart.
 /// </summary>
@@ -30,15 +32,23 @@ namespace CustomsCache;
 public sealed class Plugin : BaseUnityPlugin
 {
     public const string Guid = "seridescent.unbeatable.customscache";
-    public const string Version = "0.1.0";
+    public const string Version = "0.2.0";
 
     internal static ManualLogSource Log;
+    internal static int CoverSize;
+    internal static string CoverCacheDir;
 
     private void Awake()
     {
         Log = Logger;
+        CoverSize = Config.Bind("Covers", "CoverSize", 0,
+            "0 loads covers exactly as the game does (full size). Above 0, covers larger than this many " +
+            "pixels on their longest side are shrunk to it, without mipmaps, and cached as small PNGs in " +
+            "BepInEx/cache/CustomsCache: less memory, and a faster first song list visit from the second " +
+            "session on, at some loss of sharpness.").Value;
+        CoverCacheDir = Path.Combine(Paths.CachePath, "CustomsCache", "covers");
         new Harmony(Guid).PatchAll(typeof(Plugin).Assembly);
-        Log.LogInfo("loaded");
+        Log.LogInfo(CoverSize > 0 ? $"loaded; shrinking covers to {CoverSize} px" : "loaded; covers at full size");
     }
 }
 
@@ -87,6 +97,7 @@ internal static class LoadCustomsPatch
         var songs = new List<BeatmapIndex.Song>();
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         int reused = 0, built = 0;
+        Covers.Ms = 0;
         foreach (var folder in Directory.EnumerateDirectories(root))
         {
             seen.Add(folder);
@@ -106,7 +117,7 @@ internal static class LoadCustomsPatch
         }
         foreach (var gone in Cache.Keys.Where(k => !seen.Contains(k)).ToList())
             Cache.Remove(gone);
-        Plugin.Log.LogInfo($"custom songs: {reused} cached, {built} loaded, {sw.ElapsedMilliseconds} ms");
+        Plugin.Log.LogInfo($"custom songs: {reused} cached, {built} loaded, {sw.ElapsedMilliseconds} ms ({Covers.Ms:F0} ms covers)");
         __result = songs;
         return false;
     }
@@ -162,19 +173,118 @@ internal static class LoadCustomsPatch
 
 internal static class Covers
 {
-    /// <summary>
-    /// Exactly the game's cover loading: full size, readable, mip chain, default
-    /// sprite settings. Only kept alive between scene loads.
-    /// </summary>
+    /// <summary>Milliseconds spent loading covers in the current LoadCustoms, for the log.</summary>
+    internal static double Ms;
+
+    /// <summary>A sprite for cover.png; null when there's no cover.</summary>
     public static Sprite Load(string path)
     {
-        if (!File.Exists(path)) return null;
+        var info = new FileInfo(path);
+        if (!info.Exists) return null;
+        var sw = Stopwatch.StartNew();
+        var sprite = Plugin.CoverSize > 0 ? LoadShrunk(info, Plugin.CoverSize) : LoadAsGame(path);
+        sprite.texture.hideFlags = HideFlags.DontUnloadUnusedAsset;
+        sprite.hideFlags = HideFlags.DontUnloadUnusedAsset;
+        Ms += sw.Elapsed.TotalMilliseconds;
+        return sprite;
+    }
+
+    /// <summary>The game's own cover loading: full size, readable, mip chain, default sprite.</summary>
+    private static Sprite LoadAsGame(string path)
+    {
         var tex = new Texture2D(2, 2);
         tex.LoadImage(File.ReadAllBytes(path));
-        var sprite = Sprite.Create(tex, new Rect(0f, 0f, tex.width, tex.height), Vector2.zero);
-        tex.hideFlags = HideFlags.DontUnloadUnusedAsset;
-        sprite.hideFlags = HideFlags.DontUnloadUnusedAsset;
-        return sprite;
+        return Sprite.Create(tex, new Rect(0f, 0f, tex.width, tex.height), Vector2.zero);
+    }
+
+    /// <summary>
+    /// Opt-in: shrink covers whose longest side is over <paramref name="size"/> and keep
+    /// the small PNG in BepInEx/cache so later sessions skip the full-size decode. The
+    /// texture has no mip chain and no CPU copy, and the sprite is a plain quad, which
+    /// is all a UI Image draws anyway.
+    /// </summary>
+    private static Sprite LoadShrunk(FileInfo info, int size)
+    {
+        var key = Hash($"{info.FullName}|{info.Length}|{info.LastWriteTimeUtc.Ticks}|{size}");
+        var cached = Path.Combine(Plugin.CoverCacheDir, key + ".png");
+        Texture2D tex = null;
+        if (File.Exists(cached))
+        {
+            tex = NewTexture();
+            if (!tex.LoadImage(File.ReadAllBytes(cached), markNonReadable: true))
+            {
+                UnityEngine.Object.Destroy(tex);
+                tex = null;
+            }
+        }
+        if (tex == null)
+        {
+            tex = NewTexture();
+            tex.LoadImage(File.ReadAllBytes(info.FullName), markNonReadable: true);
+            if (Math.Max(tex.width, tex.height) > size)
+            {
+                var small = Shrink(tex, size);
+                UnityEngine.Object.Destroy(tex);
+                tex = small;
+                TryWrite(cached, tex);
+                tex.Apply(updateMipmaps: false, makeNoLongerReadable: true);
+            }
+        }
+        return Sprite.Create(tex, new Rect(0, 0, tex.width, tex.height), Vector2.zero, 100f, 0, SpriteMeshType.FullRect);
+    }
+
+    private static Texture2D NewTexture() => new(2, 2, TextureFormat.RGBA32, false);
+
+    /// <summary>GPU bilinear downscale, halving in steps so large covers don't alias.</summary>
+    private static Texture2D Shrink(Texture2D src, int size)
+    {
+        var scale = (float)size / Math.Max(src.width, src.height);
+        int w = Math.Max(1, Mathf.RoundToInt(src.width * scale)), h = Math.Max(1, Mathf.RoundToInt(src.height * scale));
+        var prev = RenderTexture.active;
+        Texture current = src;
+        RenderTexture tmp = null;
+        int cw = src.width, ch = src.height;
+        while (cw / 2 >= w && ch / 2 >= h)
+        {
+            cw /= 2; ch /= 2;
+            var next = RenderTexture.GetTemporary(cw, ch, 0, RenderTextureFormat.ARGB32);
+            Graphics.Blit(current, next);
+            if (tmp != null) RenderTexture.ReleaseTemporary(tmp);
+            current = tmp = next;
+        }
+        var final = RenderTexture.GetTemporary(w, h, 0, RenderTextureFormat.ARGB32);
+        Graphics.Blit(current, final);
+        if (tmp != null) RenderTexture.ReleaseTemporary(tmp);
+        RenderTexture.active = final;
+        var dst = NewTexture();
+        dst.Reinitialize(w, h);
+        dst.ReadPixels(new Rect(0, 0, w, h), 0, 0, false);
+        dst.Apply(false, false);
+        RenderTexture.active = prev;
+        RenderTexture.ReleaseTemporary(final);
+        return dst;
+    }
+
+    private static void TryWrite(string path, Texture2D tex)
+    {
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            var tmp = path + ".tmp";
+            File.WriteAllBytes(tmp, tex.EncodeToPNG());
+            if (File.Exists(path)) File.Delete(path);
+            File.Move(tmp, path);
+        }
+        catch (Exception e)
+        {
+            Plugin.Log.LogWarning($"cover cache write failed: {e.Message}");
+        }
+    }
+
+    private static string Hash(string s)
+    {
+        using var sha = System.Security.Cryptography.SHA1.Create();
+        return string.Concat(sha.ComputeHash(Encoding.UTF8.GetBytes(s)).Take(12).Select(b => b.ToString("x2")));
     }
 }
 
