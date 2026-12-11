@@ -1,22 +1,21 @@
 # Customs Cache for UNBEATABLE
 
-With a lot of custom songs, UNBEATABLE freezes for seconds every time the arcade
-song list opens, including every Back from a score screen. This BepInEx plugin
-keeps the custom song list between visits so only the first visit of a session
-pays for it.
+i had a hunch that UNBEATABLE was doing re-indexing customs whenever the arcade 
+song list opened, causing a several-second freeze. i was right! this mod caches
+the customs index on arcade launch, dramatically speeding up arcade transitions 
+like going from the "results" scene back to the song list. 
 
-## Why it's slow
+## why it's slow
 
-Every time the `ArcadeModeMenu` scene loads, the game rebuilds its song list from
-nothing, in a single frame. That happens when you enter arcade mode and every time
-you press Back on a score screen. It decodes every custom `cover.png` at full size
-with mipmaps, makes a sprite from each one, reads and parses every custom chart
-twice, parses every official chart again, and scans the whole high-score list once
-per chart. The work grows with the custom library. With 165 custom songs (149
-covers, 172 MB) it measured 7.9 s per load. Measurements are in
-the measurements below.
+claude says that every time the `ArcadeModeMenu` scene loads, the game rebuilds
+the customs index, including re-creating all cover art sprites from scratch and 
+re-parsing all charts.
 
-## What it does
+most of the cost is in decoding cover art and building sprites. the game does 
+this at a surprisingly and seemingly unnecessarily high resolution, so the mod
+also lets you decrease the cover size to reduce first-load time and memory use.
+
+## What it does (Claude)
 
 - Caches the custom songs between loads, one entry per `CustomSongs` folder. On
   each load it reads every folder's file list (names, sizes, write times) and
@@ -65,9 +64,7 @@ does nothing without it.
   `BepInEx/cache/CustomsCache`. That uses less memory and makes the first
   song list visit faster from the second session on, at some loss of
   sharpness where a cover is drawn bigger than the size you pick. Restart the
-  game after changing it. At 1440p the cover is drawn at most about 675 screen
-  pixels across (song select; 626 on the score screen), so `768` loses
-  nothing visible; scale that with your window height.
+  game after changing it. 
 
 ## Build
 
